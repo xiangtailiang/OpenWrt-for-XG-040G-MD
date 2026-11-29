@@ -55,3 +55,13 @@ No complete firmware build or device flash was performed during local repair.
 After building, validate on hardware: boot with LAN connected, IPv6 enabled,
 exercise IPv4/IPv6 traffic, monitor uptime and serial logs for recurrence.
 Keep the previous firmware available for recovery.
+
+## Main branch cross-check
+
+Checked fork main commit `1b5709c507` against Linux v6.18.64. Applied all
+Airoha Ethernet C/header target patch sections and ran the same extracted-loop
+test: 18 layouts and 153 DMA failure positions pass without changing the
+driver. Main does not contain this stale `continue` conflict. Its workflow now
+also checks the compiled source before publishing; no 6.12 patch is injected
+into the 6.18 tree. This is a check for this specific regression, not proof of
+complete firmware stability.
