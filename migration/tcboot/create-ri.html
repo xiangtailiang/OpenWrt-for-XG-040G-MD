@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+	<title>XG-040G-MD 最小 RI 生成器</title>
+	<style>
+		:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+		body { max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.65; }
+		h1 { font-size: 1.6rem; }
+		label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
+		input, button { box-sizing: border-box; max-width: 100%; font: inherit; }
+		input[type="text"], button { padding: .4rem .7rem; }
+		.actions { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: 1.2rem; }
+		#status { min-height: 1.6em; }
+	</style>
+</head>
+<body>
+	<h1>XG-040G-MD 最小 RI 生成器</h1>
+	<p>适用于 pbs05 U‑Boot v2026.07-4。没有原厂 RI 时，用本机 MAC 生成可写入恢复页的 <code>ri.bin</code>。文件只在你的浏览器里处理。</p>
+	<label for="env">从本机旧 U‑Boot 环境备份读取 ethaddr（可选）</label>
+	<input id="env" type="file" accept=".bin">
+	<label for="mac">本机 MAC 地址</label>
+	<input id="mac" type="text" placeholder="例如 02:11:22:33:44:55" spellcheck="false" autocomplete="off">
+	<div class="actions">
+		<button id="download" type="button">生成并下载 ri.bin</button>
+		<button id="random" type="button">无原 MAC，生成本地地址</button>
+	</div>
+	<p id="status" role="status"></p>
+	<p>在 U‑Boot 恢复页重建 UBI 后，把下载的文件写入「板级数据 → ri」，等写入完成再重启。这个文件只包含网口 MAC。原厂 RI、GPON 身份和 BOSA 校准仍需要本机的原始备份。</p>
+
+	<script>
+		'use strict';
+
+		const macInput = document.getElementById('mac');
+		const status = document.getElementById('status');
+		const macPattern = /^(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})$/i;
+
+		function parseMac(input) {
+			const value = input.trim();
+			if (!macPattern.test(value))
+				throw new Error('请输入有效的 6 字节 MAC 地址。');
+
+			const hex = value.replace(/[:-]/g, '');
+			const mac = Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16));
+			if ((mac[0] & 1) || mac.every(byte => byte === 0))
+				throw new Error('需要单播 MAC。请检查输入，拒绝组播、全零和全 FF。');
+
+			return mac;
+		}
+
+		function formatMac(mac) {
+			return Array.from(mac, byte => byte.toString(16).padStart(2, '0').toUpperCase()).join(':');
+		}
+
+		function createRi(mac) {
+			const ri = new Uint8Array(0x40000).fill(0xff);
+			ri.set(mac, 0x3e);
+			return ri;
+		}
+
+		document.getElementById('env').addEventListener('change', async event => {
+			const file = event.target.files[0];
+			if (!file)
+				return;
+
+			macInput.value = '';
+			try {
+				if (file.size > 2 * 1024 * 1024)
+					throw new Error('请选择旧 U‑Boot 环境备份 env.bin。');
+
+				const text = new TextDecoder().decode(await file.arrayBuffer());
+				const entries = Array.from(text.matchAll(/(?:^|[\x00\r\n])ethaddr=([^\x00\r\n]+)(?=[\x00\r\n]|$)/gi), match => match[1]);
+				const valid = new Set();
+				for (const value of entries) {
+					try {
+						valid.add(formatMac(parseMac(value)));
+					} catch (_) {
+						// Ignore erased or invalid entries in redundant environment copies.
+					}
+				}
+
+				if (valid.size !== 1)
+					throw new Error('没有找到唯一有效的 ethaddr。请核对机身标签并手动输入。');
+
+				macInput.value = valid.values().next().value;
+				status.textContent = '已读取 ethaddr。确认这是本机地址后再下载。';
+			} catch (error) {
+				status.textContent = error.message;
+			}
+		});
+
+		document.getElementById('random').addEventListener('click', () => {
+			const mac = crypto.getRandomValues(new Uint8Array(6));
+			mac[0] = (mac[0] & 0xfc) | 0x02;
+			macInput.value = formatMac(mac);
+			status.textContent = '已生成本地单播地址。请保存生成的 ri.bin，日后仍使用此文件。';
+		});
+
+		document.getElementById('download').addEventListener('click', () => {
+			try {
+				const mac = parseMac(macInput.value);
+				const url = URL.createObjectURL(new Blob([createRi(mac)], { type: 'application/octet-stream' }));
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = 'ri.bin';
+				document.body.append(link);
+				link.click();
+				link.remove();
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+				status.textContent = '已生成 256 KiB 的 ri.bin，MAC 为 ' + formatMac(mac) + '。';
+			} catch (error) {
+				status.textContent = error.message;
+			}
+		});
+	</script>
+</body>
+</html>

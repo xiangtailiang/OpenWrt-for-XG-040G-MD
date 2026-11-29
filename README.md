@@ -43,6 +43,7 @@ Nokia/Bell XG-040G-MD 的旧版 tcboot 固件归档与迁移指南。
 | [tcboot 过渡版（内置 LuCI 一键迁移）](https://github.com/xiangtailiang/OpenWrt-for-XG-040G-MD/releases/download/tcboot-to-pbs05-v2026.07-4/openwrt-r0-1b5709c-xg-040g-md-tcboot-web-migration-sysupgrade.bin) | 从现有 tcboot OpenWrt 的 LuCI 安装。网页集成是预览版，底层迁移路径已实机验证。 |
 | [实机验证的基础过渡版](https://github.com/xiangtailiang/OpenWrt-for-XG-040G-MD/releases/download/tcboot-to-pbs05-v2026.07-4/openwrt-r0-1b5709c-xg-040g-md-tcboot-transition-sysupgrade.bin) | 保留已验证的 tcboot 布局，并内置 `/pbs05-migration/check`。适合复现只读预检。 |
 | [SHA-256 校验文件](https://github.com/xiangtailiang/OpenWrt-for-XG-040G-MD/releases/download/tcboot-to-pbs05-v2026.07-4/SHA256SUMS) | 下载后核对镜像完整性。 |
+| [最小 RI 生成器（离线网页）](https://github.com/xiangtailiang/OpenWrt-for-XG-040G-MD/releases/download/tcboot-to-pbs05-v2026.07-4/create-ri.html) | 缺少原厂 RI 时，用本机网口 MAC 生成 `ri.bin`。下载后用浏览器打开。 |
 | [pbs05 U-Boot v2026.07-4](https://github.com/pbs05/uboot-an758x/releases/tag/v2026.07-4) | 下载 XG-040G-MD 的 `an7581-nokia-xg-040g-md-bl31-u-boot.fip`，重建 UBI 后写回同版 FIP。 |
 | [OpenWrt 官方主线（推荐迁移目标）](https://firmware-selector.openwrt.org/?id=nokia_xg-040g-md-ubi&target=airoha%2Fan7581&version=SNAPSHOT) | 选择 Nokia XG-040G-MD (UBI) 的 `squashfs-sysupgrade.itb`。 |
 | [已实机验证的 ImmortalWrt 固件](https://github.com/DenzelVincent/ImmortalWrt-firmware-build/releases/tag/ImmortalWrt_SNAPSHOT_XG-040G-MD_2026-11-21-18-59) | 解包并使用 `nokia_xg-040g-md-ubi-squashfs-sysupgrade.itb`。 |
@@ -52,7 +53,7 @@ Nokia/Bell XG-040G-MD 的旧版 tcboot 固件归档与迁移指南。
 
 ### 1. 备份并安装过渡版
 
-1. 用网线直连 LAN2 或 LAN3。备份 OpenWrt 配置和现有 NAND 分区，至少保存 `bootloader`、`env` 和 `ubi` 的备份到电脑。需要保留 PON 功能时，同时找齐这台设备原厂的 `bosa` 和 `ri`。
+1. 用网线直连 LAN2 或 LAN3。备份 OpenWrt 配置和现有 NAND 分区，至少保存 `bootloader`、`env` 和 `ubi` 的备份到电脑。有原厂 `ri` 或 `bosa` 时一并保存。找不到原厂 `ri` 时，先用上表的离线生成器从旧 `env.bin` 读取 `ethaddr`，或输入机身标注的本机 MAC，准备一份最小 `ri.bin`。两者都找不到时，可在工具里为这台设备生成独立的本地单播地址。
 2. 在当前 OpenWrt 的 **系统 → 备份/升级** 上传上表的 **tcboot 过渡版 sysupgrade**。通过 LuCI 的兼容性检查后开始升级。等待重启，按原 LAN 地址重新登录。实测为 `192.168.1.1`。过渡版基于 `r0-1b5709c`，把 `mtd0` 的 `bootloader` 设置为可写。
 
 ### 2. 只读预检并迁移引导
@@ -65,8 +66,13 @@ Nokia/Bell XG-040G-MD 的旧版 tcboot 固件归档与迁移指南。
 
 1. 在 pbs05 恢复页点击 **重建 UBI**，等页面报告完成。
 2. 在 **刷写 U-Boot** 上传同版本的 `an7581-nokia-xg-040g-md-bl31-u-boot.fip`，等写入和读回校验通过。新建的 UBI 需要这份 FIP 才能在下次上电启动 U-Boot。
-3. 有本机的 `bosa` 和 `ri` 原厂备份时，在 **板级数据** 中恢复。随后在 **刷写系统** 上传官方主线的 `nokia_xg-040g-md-ubi-squashfs-sysupgrade.itb`，等写入完成后点击 **重启**。如需复现实机验证，也可以使用上表的 ImmortalWrt UBI 镜像。
-4. 对上表的 ImmortalWrt 版本，把电脑网口改为 `10.0.0.2/24`，访问 [LuCI 登录页](http://10.0.0.1/cgi-bin/luci/)。其他固件的默认地址以其发布说明为准。上述实机验证使用的是 ImmortalWrt，确认了有线管理页和 SSH 端口可达。PON 注册未验证。
+3. **首次重启前，在「板级数据 → ri」写入带有效 MAC 的 `ri.bin`，等待写入校验完成。** 优先使用本机原厂备份。缺少原厂备份时，使用安装过渡版前生成的最小 RI。有本机原厂 `bosa` 时，可以在「板级数据 → bosa」单独恢复。
+4. 在 **刷写系统** 上传官方主线的 `nokia_xg-040g-md-ubi-squashfs-sysupgrade.itb`，等写入完成后点击 **重启**。如需复现实机验证，也可以使用上表的 ImmortalWrt UBI 镜像。
+5. 对上表的 ImmortalWrt 版本，把电脑网口改为 `10.0.0.2/24`，访问 [LuCI 登录页](http://10.0.0.1/cgi-bin/luci/)。其他固件的默认地址以其发布说明为准。上述实机验证使用的是 ImmortalWrt，确认了有线管理页和 SSH 端口可达。PON 注册未验证。
+6. 验证恢复页时，将电脑有线 IPv4 改回 `192.168.0.2/24`。路由器断电后重新上电，约一秒后按住 Reset，打开 [pbs05 恢复页](http://192.168.0.1/)。
+
+> [!IMPORTANT]
+> 重建 UBI 会创建一个空 RI。pbs05 会从 RI 读取恢复页的网口 MAC，留空会读到 `FF:FF:FF:FF:FF:FF`，导致即使按对 Reset、U-Boot 进入 Web 恢复，浏览器也可能打不开 `192.168.0.1`。准备好的 RI 应在重建后写入，写完后勿再次重建。最小 RI 只恢复网口 MAC，原厂光口身份和校准仍需本机备份。
 
 [迁移脚本与打包说明](migration/tcboot/README.md) · [pbs05 首次安装文档](https://github.com/pbs05/uboot-an758x/blob/v2026.07-4/README.md#installation--刷入)
 
