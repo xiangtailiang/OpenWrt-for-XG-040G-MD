@@ -1,0 +1,7 @@
+{
+  "luci-app-xg-migration": {
+    "description": "Check and migrate the XG-040G-MD bootloader",
+    "read": { "ubus": { "xg-migration": ["preflight", "status"] } },
+    "write": { "ubus": { "xg-migration": ["start"] } }
+  }
+}

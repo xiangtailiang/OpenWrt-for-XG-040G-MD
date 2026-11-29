@@ -1,0 +1,74 @@
+#!/bin/sh
+
+. /usr/share/libubox/jshn.sh
+
+bundle=/pbs05-migration
+state=/tmp/xg-pbs05-migration
+
+reply() {
+	json_init
+	json_add_string phase "$1"
+	json_add_string output "$2"
+	json_dump
+}
+
+check() {
+	if [ "$(cat /tmp/sysinfo/board_name)" != nokia,xg-040g-md-tcboot ]; then
+		echo "此设备不在 XG-040G-MD tcboot 过渡版上。" >&2
+		return 1
+	fi
+	if ! dmesg | grep -qi 'SkyHigh SPI NAND was found'; then
+		echo "未确认已验证的 SkyHigh SPI NAND。请检查内核日志。" >&2
+		return 1
+	fi
+	[ -x "$bundle/stock2ubi" ] || return 1
+	(cd "$bundle" && sha256sum -c SHA256SUMS &&
+		exec ./stock2ubi --preflight preloader.bin fip.bin)
+}
+
+case "$1:${2:-}" in
+	list:)
+		printf '%s\n' '{"preflight":{},"start":{},"status":{}}'
+		;;
+	call:preflight)
+		if result=$(check 2>&1); then
+			reply ready "$result"
+		else
+			reply failed "$result"
+		fi
+		;;
+	call:status)
+		if [ -d "$state" ]; then
+			reply "$(cat "$state/phase" 2>/dev/null || echo writing)" "$(cat "$state/log" 2>/dev/null)"
+		else
+			reply idle ""
+		fi
+		;;
+	call:start)
+		if ! result=$(check 2>&1); then
+			reply failed "$result"
+			exit 0
+		fi
+		umask 077
+		if ! mkdir "$state" 2>/dev/null; then
+			reply busy "已有迁移任务。请查看状态；写入出错时保持供电。"
+			exit 0
+		fi
+		echo writing > "$state/phase"
+		(
+			trap '' HUP
+			cd "$bundle" || exit 1
+			if ./stock2ubi --flash preloader.bin fip.bin; then
+				echo verified > "$state/phase"
+				sleep 4
+				reboot
+			else
+				echo failed > "$state/phase"
+			fi
+		) </dev/null >"$state/log" 2>&1 &
+		reply writing "正在写入和校验引导。成功后会自动重启；请保持供电。"
+		;;
+	*)
+		exit 1
+		;;
+esac

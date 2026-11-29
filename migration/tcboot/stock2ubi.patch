@@ -1,0 +1,635 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -2,323 +2,26 @@
+ mod install;
+ #[cfg(target_os = "linux")]
+ mod mtd;
+-#[cfg(target_os = "linux")]
+-mod unlock;
+
+ #[cfg(target_os = "linux")]
+-mod linux_app {
+-    use an758x_stock2ubi::display;
+-    use axum::body::Body;
+-    use axum::extract::{DefaultBodyLimit, Multipart, Path};
+-    use axum::http::{HeaderValue, StatusCode, header};
+-    use axum::response::{Html, IntoResponse, Response};
+-    use axum::routing::{get, post};
+-    use axum::{Json, Router};
+-    use serde::Serialize;
+-    use std::io;
+-    use std::sync::atomic::{AtomicBool, Ordering};
+-    use std::time::Duration;
+-    use tokio::io::AsyncReadExt;
+-    use tokio_util::io::ReaderStream;
+-
+-    use crate::{
+-        install,
+-        mtd::{self, Partition},
+-        unlock,
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
++    let [action, preloader, fip] = args.as_slice() else {
++        return Err("Usage: stock2ubi --preflight|--flash PRELOADER FIP".into());
+     };
+-
+-    const INDEX_HTML: &str = include_str!("index.html");
+-    const MAX_UPLOAD_SIZE: usize = 4 * 1024 * 1024;
+-    // The bundled module carries this kernel release in its vermagic.
+-    const STOCK_KERNEL_RELEASE: &str = "5.4.55";
+-    static FLASH_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+-
+-    #[derive(Serialize)]
+-    struct ApiMessage {
+-        message: String,
++    let bl2 = std::fs::read(preloader)?;
++    let fip = std::fs::read(fip)?;
++    match action.to_str() {
++        Some("--preflight") => install::preflight(&bl2, &fip).map_err(Into::into),
++        Some("--flash") => {
++            println!("{}", install::flash(&bl2, &fip)?);
++            Ok(())
++        }
++        _ => Err("Expected --preflight or --flash".into()),
+     }
+-
+-    fn html_escape(text: &str) -> String {
+-        text.replace('&', "&amp;")
+-            .replace('<', "&lt;")
+-            .replace('>', "&gt;")
+-            .replace('"', "&quot;")
+-    }
+-
+-    fn partition_table(partitions: &[Partition]) -> String {
+-        if partitions.is_empty() {
+-            return "<p class=\"hint\" data-t=\"noPartitions\">No MTD partitions found.</p>"
+-                .to_string();
+-        }
+-
+-        let mut html = String::from(
+-            "<table><thead><tr><th data-t=\"device\">Device</th><th data-t=\"name\">Name</th><th data-t=\"size\">Size</th><th data-t=\"eraseBlock\">Erase block</th><th data-t=\"physicalOffset\">Physical offset</th><th></th></tr></thead><tbody>",
+-        );
+-        for partition in partitions {
+-            let offset = partition
+-                .offset
+-                .map(|value| format!("0x{value:08x}"))
+-                .unwrap_or_else(|| "—".to_string());
+-            html.push_str(&format!(
+-                "<tr><td>mtd{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a data-t=\"download\" href=\"/backup/{}\">Download</a></td></tr>",
+-                partition.index,
+-                html_escape(&partition.name),
+-                display::format_size(partition.size),
+-                display::format_size(partition.erase_size),
+-                offset,
+-                partition.index,
+-            ));
+-        }
+-        html.push_str("</tbody></table>");
+-        html
+-    }
+-
+-    fn no_store(response: &mut Response) {
+-        response
+-            .headers_mut()
+-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+-    }
+-
+-    fn text_response(status: StatusCode, message: impl Into<String>) -> Response {
+-        let mut response = (status, message.into()).into_response();
+-        no_store(&mut response);
+-        response
+-    }
+-
+-    fn json_response(status: StatusCode, message: impl Into<String>) -> Response {
+-        let mut response = Json(ApiMessage {
+-            message: message.into(),
+-        })
+-        .into_response();
+-        *response.status_mut() = status;
+-        no_store(&mut response);
+-        response
+-    }
+-
+-    async fn index() -> Response {
+-        let partitions = mtd::discover_partitions().unwrap_or_default();
+-        let page = INDEX_HTML
+-            .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
+-            .replace("{{PARTITIONS}}", &partition_table(&partitions));
+-        let mut response = Html(page).into_response();
+-        no_store(&mut response);
+-        response
+-    }
+-
+-    fn backup_filename(partition: &Partition) -> String {
+-        format!("mtd{}-{}.bin", partition.index, partition.name)
+-            .chars()
+-            .map(|character| {
+-                if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+-                    character
+-                } else {
+-                    '_'
+-                }
+-            })
+-            .collect()
+-    }
+-
+-    async fn download_backup(Path(index): Path<u32>) -> Response {
+-        let partitions = match mtd::discover_partitions() {
+-            Ok(partitions) => partitions,
+-            Err(error) => {
+-                return text_response(
+-                    StatusCode::INTERNAL_SERVER_ERROR,
+-                    format!("Reading the MTD partition table failed: {error}"),
+-                );
+-            }
+-        };
+-        let Some(partition) = partitions
+-            .into_iter()
+-            .find(|partition| partition.index == index)
+-        else {
+-            return text_response(StatusCode::NOT_FOUND, "MTD partition not found");
+-        };
+-
+-        let file = match tokio::fs::File::open(&partition.path).await {
+-            Ok(file) => file,
+-            Err(error) => {
+-                return text_response(
+-                    StatusCode::INTERNAL_SERVER_ERROR,
+-                    format!("Opening {} failed: {error}", partition.path.display()),
+-                );
+-            }
+-        };
+-
+-        // The response length follows /proc/mtd; Tokio streams the raw device.
+-        let stream = ReaderStream::with_capacity(file.take(partition.size), 64 * 1024);
+-        let disposition = format!("attachment; filename=\"{}\"", backup_filename(&partition));
+-        let mut response = Response::new(Body::from_stream(stream));
+-        response.headers_mut().insert(
+-            header::CONTENT_TYPE,
+-            HeaderValue::from_static("application/octet-stream"),
+-        );
+-        response.headers_mut().insert(
+-            header::CONTENT_LENGTH,
+-            HeaderValue::from_str(&partition.size.to_string()).unwrap(),
+-        );
+-        response.headers_mut().insert(
+-            header::CONTENT_DISPOSITION,
+-            HeaderValue::from_str(&disposition).unwrap(),
+-        );
+-        no_store(&mut response);
+-        response
+-    }
+-
+-    fn schedule_reboot() {
+-        tokio::spawn(async {
+-            // Allow the success response to reach the browser before reboot.
+-            tokio::time::sleep(Duration::from_millis(800)).await;
+-            unsafe {
+-                libc::sync();
+-                if libc::reboot(libc::RB_AUTOBOOT) != 0 {
+-                    eprintln!("Reboot failed: {}", io::Error::last_os_error());
+-                    FLASH_IN_PROGRESS.store(false, Ordering::Release);
+-                }
+-            }
+-        });
+-    }
+-
+-    async fn flash(mut multipart: Multipart) -> Response {
+-        let mut bl2 = None;
+-        let mut fip_image = None;
+-
+-        loop {
+-            let field = match multipart.next_field().await {
+-                Ok(Some(field)) => field,
+-                Ok(None) => break,
+-                Err(error) => {
+-                    return json_response(
+-                        StatusCode::BAD_REQUEST,
+-                        format!("Parsing the upload failed: {error}"),
+-                    );
+-                }
+-            };
+-            let Some(name) = field.name().map(str::to_owned) else {
+-                continue;
+-            };
+-            if name != "bl2" && name != "fip" {
+-                continue;
+-            }
+-            let data = match field.bytes().await {
+-                Ok(data) => data.to_vec(),
+-                Err(error) => {
+-                    return json_response(
+-                        StatusCode::BAD_REQUEST,
+-                        format!("Reading the uploaded file failed: {error}"),
+-                    );
+-                }
+-            };
+-            match name.as_str() {
+-                "bl2" => bl2 = Some(data),
+-                "fip" => fip_image = Some(data),
+-                _ => {}
+-            }
+-        }
+-
+-        let Some(bl2) = bl2.filter(|data| !data.is_empty()) else {
+-            return json_response(StatusCode::BAD_REQUEST, "Select a BL2 file");
+-        };
+-        let Some(fip_image) = fip_image.filter(|data| !data.is_empty()) else {
+-            return json_response(StatusCode::BAD_REQUEST, "Select a BL31 + U-Boot FIP file");
+-        };
+-        if FLASH_IN_PROGRESS
+-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+-            .is_err()
+-        {
+-            return json_response(StatusCode::CONFLICT, "A flash operation is already running");
+-        }
+-
+-        // Flash writes block a worker thread; the HTTP runtime stays responsive.
+-        let result = tokio::task::spawn_blocking(move || install::flash(&bl2, &fip_image)).await;
+-        match result {
+-            Ok(Ok(message)) => {
+-                schedule_reboot();
+-                json_response(StatusCode::OK, message)
+-            }
+-            Ok(Err(error)) => {
+-                FLASH_IN_PROGRESS.store(false, Ordering::Release);
+-                json_response(StatusCode::BAD_REQUEST, error)
+-            }
+-            Err(error) => {
+-                FLASH_IN_PROGRESS.store(false, Ordering::Release);
+-                json_response(
+-                    StatusCode::INTERNAL_SERVER_ERROR,
+-                    format!("Flash task exited unexpectedly: {error}"),
+-                )
+-            }
+-        }
+-    }
+-
+-    fn parse_arguments() -> Result<(String, bool), String> {
+-        let mut listen = "0.0.0.0:3333".to_string();
+-        let mut ignore_kernel_version = false;
+-        let mut arguments = std::env::args().skip(1);
+-        while let Some(argument) = arguments.next() {
+-            match argument.as_str() {
+-                "--listen" => {
+-                    listen = arguments
+-                        .next()
+-                        .ok_or_else(|| "--listen requires an address".to_string())?;
+-                }
+-                "--ignore-kernel-version" => ignore_kernel_version = true,
+-                "--help" | "-h" => {
+-                    println!(
+-                        "usage: an758x-stock2ubi [--listen 0.0.0.0:3333] [--ignore-kernel-version]"
+-                    );
+-                    std::process::exit(0);
+-                }
+-                _ => return Err(format!("Unknown argument: {argument}")),
+-            }
+-        }
+-        Ok((listen, ignore_kernel_version))
+-    }
+-
+-    fn check_kernel_version(ignore_kernel_version: bool) -> Result<(), String> {
+-        if ignore_kernel_version {
+-            return Ok(());
+-        }
+-        let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+-            .map_err(|error| format!("Reading the kernel release failed: {error}"))?;
+-        let release = release.trim();
+-        if release != STOCK_KERNEL_RELEASE {
+-            return Err(format!(
+-                "Kernel release is {release}; expected {STOCK_KERNEL_RELEASE}. Use --ignore-kernel-version to skip this check"
+-            ));
+-        }
+-        Ok(())
+-    }
+-
+-    pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+-        let (listen, ignore_kernel_version) = parse_arguments()?;
+-        check_kernel_version(ignore_kernel_version)?;
+-        if unsafe { libc::geteuid() } == 0 {
+-            match unlock::load() {
+-                Ok(()) => println!("MTD write protection cleared"),
+-                Err(error) => eprintln!("MTD unlock failed: {error}"),
+-            }
+-        } else {
+-            eprintln!("MTD unlock requires root privileges");
+-        }
+-        let app = Router::new()
+-            .route("/", get(index))
+-            .route("/backup/{index}", get(download_backup))
+-            .route("/api/flash", post(flash))
+-            .layer(DefaultBodyLimit::max(MAX_UPLOAD_SIZE));
+-        let listener = tokio::net::TcpListener::bind(&listen).await?;
+-        println!("AN758x Stock2UBI listening on http://{listen}");
+-        axum::serve(listener, app).await?;
+-        Ok(())
+-    }
+-}
+-
+-#[cfg(target_os = "linux")]
+-#[tokio::main]
+-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+-    linux_app::run().await
+ }
+
+ #[cfg(not(target_os = "linux"))]
+ fn main() {
+-    eprintln!("an758x-stock2ubi requires Linux MTD character devices");
++    eprintln!("stock2ubi requires Linux MTD character devices");
+ }
+--- a/src/install.rs
++++ b/src/install.rs
+@@ -3,27 +3,67 @@
+
+ use crate::mtd;
+
+-pub fn flash(bl2: &[u8], fip_image: &[u8]) -> Result<String, String> {
+-    // Keep the HTTP runtime resident while the installed rootfs is overwritten.
+-    unsafe {
+-        libc::mlockall(libc::MCL_CURRENT);
++const ERASE_SIZE: u64 = 0x20000;
++const PAGE_SIZE: u64 = 0x800;
++const BOOTSTRAP_BLOCKS: usize = 6;
++
++struct Plan {
++    devices: Vec<mtd::MtdDevice>,
++    first_block: Vec<u8>,
++    bootstrap: Vec<u8>,
++    targets: Vec<mtd::BlockTarget>,
++}
++
++fn plan(bl2: &[u8], fip_image: &[u8], writable: bool) -> Result<Plan, String> {
++    if unsafe { libc::geteuid() } != 0 {
++        return Err("MTD inspection requires root privileges".to_string());
+     }
+-
++    let board = std::fs::read_to_string("/tmp/sysinfo/board_name")
++        .map_err(|error| format!("Reading board identity failed: {error}"))?;
++    if board.trim() != "nokia,xg-040g-md-tcboot" {
++        return Err(format!("Unsupported board: {}", board.trim()));
++    }
++    if bl2.len() != 113_664 || fip_image.len() != 370_688 {
++        return Err(
++            "Unexpected preloader or FIP size for the selected v2026.07-4 pair".to_string(),
++        );
++    }
+     fip::validate_bl31_uboot(fip_image)?;
+-    if unsafe { libc::geteuid() } != 0 {
+-        return Err("Flashing requires root privileges".to_string());
++    let partitions = mtd::discover_partitions().map_err(|error| error.to_string())?;
++    let expected = [
++        ("bootloader", 0, 0x80000),
++        ("env", 0x80000, 0x80000),
++        ("ubi", 0x100000, 0xff00000),
++    ];
++    if partitions.len() != expected.len()
++        || partitions.iter().zip(expected).enumerate().any(
++            |(i, (partition, (name, offset, size)))| {
++                partition.index != i as u32
++                    || partition.name != name
++                    || partition.offset != Some(offset)
++                    || partition.size != size
++                    || partition.erase_size != ERASE_SIZE
++            },
++        )
++    {
++        return Err("MTD map differs from the verified Bell XG-040G-MD layout".to_string());
+     }
+-
+-    let partitions = mtd::discover_partitions().map_err(|error| error.to_string())?;
+-    let devices = mtd::open_writable_devices(&partitions);
+-    let boot_index = mtd::find_boot_device(&devices).ok_or_else(|| {
+-        let Some(partition) = mtd::find_boot_partition(&partitions) else {
+-            return "No MTD partition covers physical offset 0".to_string();
+-        };
+-        let error = mtd::MtdDevice::open(partition.clone()).unwrap_err();
+-        format!("Opening /dev/mtdblock{} failed: {error}", partition.index)
+-    })?;
+-    let boot = &devices[boot_index];
++    let devices = partitions
++        .into_iter()
++        .take(2)
++        .map(|partition| mtd::MtdDevice::open(partition, writable))
++        .collect::<Result<Vec<_>, _>>()
++        .map_err(|error| format!("Opening bootloader/env MTD failed: {error}"))?;
++    if devices.iter().any(|device| device.write_size != PAGE_SIZE) {
++        return Err("Unexpected NAND page size".to_string());
++    }
++    let boot = &devices[0];
++    if boot
++        .is_bad(0)
++        .map_err(|error| format!("Checking BL2 block failed: {error}"))?
++    {
++        return Err("The BL2 eraseblock is bad".to_string());
++    }
+     let erase_size =
+         usize::try_from(boot.erase_size).map_err(|_| "Eraseblock size is out of range")?;
+     let page_size = usize::try_from(boot.write_size).map_err(|_| "Page size is out of range")?;
+@@ -48,6 +88,62 @@
+     let targets = mtd::find_earliest_good_run(&devices, bootstrap.total_pebs, boot.erase_size)
+         .map_err(|error| error.to_string())?;
+
++    if targets.len() != BOOTSTRAP_BLOCKS
++        || targets
++            .iter()
++            .enumerate()
++            .any(|(index, target)| target.physical_offset != (index as u64 + 1) * ERASE_SIZE)
++    {
++        return Err("Bootstrap blocks are outside the verified range".to_string());
++    }
++    let mut read_buffer = vec![0; erase_size];
++    for target in &targets {
++        devices[target.device_index]
++            .read_exact_at(target.relative_offset, &mut read_buffer)
++            .map_err(|error| {
++                format!(
++                    "Reading block 0x{:x} failed: {error}",
++                    target.physical_offset
++                )
++            })?;
++    }
++    Ok(Plan {
++        devices,
++        first_block,
++        bootstrap: bootstrap.image,
++        targets,
++    })
++}
++
++pub fn preflight(bl2: &[u8], fip_image: &[u8]) -> Result<(), String> {
++    let plan = plan(bl2, fip_image, false)?;
++    println!("Board: nokia,xg-040g-md-tcboot; NAND page: 2048; eraseblock: 131072");
++    println!("BL2 0x000000 /dev/mtd0+0x00000: good, readable; first 0x800 bytes preserved");
++    for target in &plan.targets {
++        let partition = &plan.devices[target.device_index].partition;
++        println!(
++            "UBI 0x{:06x} /dev/mtd{}+0x{:05x}: good, readable",
++            target.physical_offset, partition.index, target.relative_offset
++        );
++    }
++    println!(
++        "Prepared BL2: {} bytes; bootstrap UBI: {} bytes",
++        plan.first_block.len(),
++        plan.bootstrap.len()
++    );
++    println!("Preflight passed. No NAND writes or reboot.");
++    Ok(())
++}
++
++pub fn flash(bl2: &[u8], fip_image: &[u8]) -> Result<String, String> {
++    let Plan {
++        devices,
++        first_block,
++        bootstrap,
++        targets,
++    } = plan(bl2, fip_image, true)?;
++    let boot = &devices[0];
++    let erase_size = ERASE_SIZE as usize;
+     boot.write_eraseblock(0, &first_block).map_err(|error| {
+         format!(
+             "Writing BL2 first block to {} failed: {error}",
+@@ -55,7 +151,7 @@
+         )
+     })?;
+
+-    for (block, expected) in targets.iter().zip(bootstrap.image.chunks_exact(erase_size)) {
++    for (block, expected) in targets.iter().zip(bootstrap.chunks_exact(erase_size)) {
+         devices[block.device_index]
+             .write_eraseblock(block.relative_offset, expected)
+             .map_err(|error| {
+@@ -70,7 +166,7 @@
+     let start = targets.first().unwrap().physical_offset;
+     let end = targets.last().unwrap().physical_offset + boot.erase_size;
+     Ok(format!(
+-        "BL2 written to {}; bootstrap UBI at 0x{start:x}..0x{end:x}; readback verified; rebooting",
++        "BL2 written to {}; bootstrap UBI at 0x{start:x}..0x{end:x}; readback verified",
+         boot.write_target()
+     ))
+ }
+--- a/src/mtd.rs
++++ b/src/mtd.rs
+@@ -31,7 +31,7 @@
+ pub struct MtdDevice {
+     pub partition: Partition,
+     raw: File,
+-    block: File,
++    block: Option<File>,
+     pub write_size: u64,
+     pub erase_size: u64,
+ }
+@@ -117,22 +117,33 @@
+ }
+
+ impl MtdDevice {
+-    pub fn open(partition: Partition) -> io::Result<Self> {
++    pub fn open(partition: Partition, writable: bool) -> io::Result<Self> {
+         let raw = File::open(&partition.path)?;
+-        let block = OpenOptions::new()
+-            .read(true)
+-            .write(true)
+-            .open(format!("/dev/mtdblock{}", partition.index))?;
++        let block = if writable {
++            Some(
++                OpenOptions::new()
++                    .read(true)
++                    .write(true)
++                    .open(format!("/dev/mtdblock{}", partition.index))?,
++            )
++        } else {
++            None
++        };
+         let mut info = MtdInfoUser::default();
+         let request = ioctl_number(IOC_READ, 1, std::mem::size_of::<MtdInfoUser>());
+         let result = unsafe { libc::ioctl(raw.as_raw_fd(), request, &mut info) };
+         if result < 0 {
+             return Err(io::Error::last_os_error());
+         }
+-        if info.erase_size == 0 || info.write_size == 0 {
++        const MTD_WRITEABLE: u32 = 0x400;
++        if info.flags & MTD_WRITEABLE == 0
++            || u64::from(info.erase_size) != partition.erase_size
++            || u64::from(info.size) != partition.size
++            || info.write_size == 0
++        {
+             return Err(io::Error::new(
+                 io::ErrorKind::InvalidData,
+-                "MTD reported invalid page or eraseblock geometry",
++                "MTD write capability or geometry does not match the migration plan",
+             ));
+         }
+         Ok(Self {
+@@ -164,9 +175,15 @@
+     }
+
+     fn write_all_at(&self, offset: u64, data: &[u8]) -> io::Result<()> {
++        let block = self.block.as_ref().ok_or_else(|| {
++            io::Error::new(
++                io::ErrorKind::PermissionDenied,
++                "MTD opened in read-only mode",
++            )
++        })?;
+         let mut done = 0;
+         while done < data.len() {
+-            let count = self.block.write_at(&data[done..], offset + done as u64)?;
++            let count = block.write_at(&data[done..], offset + done as u64)?;
+             if count == 0 {
+                 return Err(io::Error::new(
+                     io::ErrorKind::WriteZero,
+@@ -203,12 +220,16 @@
+             )
+         })?;
+         // The block device caches one eraseblock; fsync commits it before raw readback.
+-        self.block.sync_all().map_err(|error| {
+-            io::Error::new(
+-                error.kind(),
+-                format!("mtdblock flush at offset 0x{offset:x} failed: {error}"),
+-            )
+-        })?;
++        self.block
++            .as_ref()
++            .expect("write handle checked above")
++            .sync_all()
++            .map_err(|error| {
++                io::Error::new(
++                    error.kind(),
++                    format!("mtdblock flush at offset 0x{offset:x} failed: {error}"),
++                )
++            })?;
+
+         let mut actual = vec![0u8; expected.len()];
+         self.read_exact_at(offset, &mut actual).map_err(|error| {
+@@ -225,33 +246,6 @@
+         }
+         Ok(())
+     }
+-}
+-
+-pub fn open_writable_devices(partitions: &[Partition]) -> Vec<MtdDevice> {
+-    partitions
+-        .iter()
+-        .filter(|partition| partition.offset.is_some())
+-        .filter_map(|partition| MtdDevice::open(partition.clone()).ok())
+-        .collect()
+-}
+-
+-pub fn find_boot_partition(partitions: &[Partition]) -> Option<&Partition> {
+-    partitions
+-        .iter()
+-        .filter(|partition| partition.offset == Some(0) && partition.size >= partition.erase_size)
+-        .min_by_key(|partition| partition.index)
+-}
+-
+-/// Prefer the lowest-index partition when multiple devices cover the first PEB.
+-pub fn find_boot_device(devices: &[MtdDevice]) -> Option<usize> {
+-    devices
+-        .iter()
+-        .enumerate()
+-        .filter(|(_, device)| {
+-            device.partition.offset == Some(0) && device.partition.size >= device.erase_size
+-        })
+-        .min_by_key(|(_, device)| device.partition.index)
+-        .map(|(index, _)| index)
+ }
+
+ fn covering_device(devices: &[MtdDevice], physical_offset: u64, erase_size: u64) -> Option<usize> {
