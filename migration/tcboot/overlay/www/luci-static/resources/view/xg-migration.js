@@ -4,14 +4,58 @@
 'require poll';
 'require ui';
 
-const calls = Object.fromEntries(['preflight', 'start', 'status'].map(method => [
+const calls = Object.fromEntries(['preflight', 'start', 'status', 'read_mac'].map(method => [
 	method, rpc.declare({ object: 'xg-migration', method })
 ]));
 
 return view.extend({
-	render() {
+	async load() {
+		try {
+			const result = await calls.read_mac();
+			return result.mac || '';
+		} catch (err) {
+			return '';
+		}
+	},
+
+	render(mac) {
 		let ready = false;
 		let running = false;
+		const macInput = E('input', {
+			'id': 'recovery-mac',
+			'class': 'cbi-input-text',
+			'type': 'text',
+			'value': mac,
+			'placeholder': '02:11:22:33:44:55',
+			'spellcheck': 'false',
+			'autocomplete': 'off'
+		});
+		const riStatus = E('p', { 'role': 'status' }, mac
+			? _('已从旧 U-Boot 环境读取本机网口 MAC，请核对后下载。')
+			: _('未能读取唯一有效的 MAC，请根据本机标签或备份手动输入。'));
+		const downloadRI = E('button', { 'class': 'btn', 'type': 'button', 'click': () => {
+			const value = macInput.value.trim();
+			if (!/^(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})$/i.test(value)) {
+				riStatus.textContent = _('请输入有效的 6 字节 MAC 地址。');
+				return;
+			}
+
+			const address = Uint8Array.from(value.replace(/[:-]/g, '').match(/../g), byte => parseInt(byte, 16));
+			if ((address[0] & 1) || address.every(byte => byte === 0)) {
+				riStatus.textContent = _('请输入有效的单播 MAC 地址。');
+				return;
+			}
+
+			const ri = new Uint8Array(0x40000).fill(0xff);
+			ri.set(address, 0x3e);
+			const url = URL.createObjectURL(new Blob([ri], { type: 'application/octet-stream' }));
+			const link = E('a', { 'href': url, 'download': 'ri.bin' });
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+			riStatus.textContent = _('已请求下载 ri.bin。请确认文件已保存到电脑，再迁移引导。');
+		} }, _('下载 ri.bin'));
 		const output = E('pre', { 'style': 'white-space: pre-wrap' });
 		const status = E('p', {}, _('请先运行只读预检。'));
 		const check = E('button', { 'class': 'btn', 'click': async () => {
@@ -34,6 +78,7 @@ return view.extend({
 				return;
 
 			ui.showModal(_('确认写入 pbs05 U-Boot'), [
+				E('p', {}, _('请先确认电脑上已保存本机原厂 RI 或下载的 ri.bin，重建 UBI 后需要写回。')),
 				E('p', {}, _('将覆盖现有启动区并自动重启。写入期间请勿断电。重启后请通过网线访问 http://192.168.0.1/。')),
 				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('取消')),
 				' ',
@@ -77,7 +122,11 @@ return view.extend({
 
 		return E('div', {}, [
 			E('h2', {}, _('XG-040G-MD 引导迁移')),
-			E('p', {}, _('适用于 tcboot 过渡版。请先备份，再预检。安装新系统将在 pbs05 恢复页继续。')),
+			E('h3', {}, _('准备恢复页的 RI')),
+			E('p', {}, _('有本机原厂 RI 时优先使用原件。缺少原件时，下载只包含网口 MAC 的最小 RI。重建 UBI 后、首次重启前，在恢复页的「板级数据 → ri」写回。')),
+			E('label', { 'for': 'recovery-mac' }, _('本机网口 MAC')), ' ',
+			macInput, ' ', downloadRI, riStatus,
+			E('h3', {}, _('预检并迁移引导')),
 			check, ' ', migrate, status, output
 		]);
 	},

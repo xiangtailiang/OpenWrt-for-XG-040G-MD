@@ -1,6 +1,7 @@
 #!/bin/sh
 
 . /usr/share/libubox/jshn.sh
+. /lib/functions.sh
 
 bundle=/pbs05-migration
 state=/tmp/xg-pbs05-migration
@@ -26,9 +27,38 @@ check() {
 		exec ./stock2ubi --preflight preloader.bin fip.bin)
 }
 
+read_mac() {
+	local idx
+	[ "$(cat /tmp/sysinfo/board_name)" = nokia,xg-040g-md-tcboot ] || return
+	idx="$(find_mtd_index env)"
+	[ -n "$idx" ] || return
+
+	# Use the same base address as the board's lan1 setup. br-lan uses base + 1.
+	strings "/dev/mtd${idx}ro" 2>/dev/null | awk -F= '
+		BEGIN {
+			pair = ":[0-9a-f][0-9a-f]"
+			unicast = "^[0-9a-f][02468ace]" pair pair pair pair pair "$"
+		}
+		$1 == "ethaddr" && NF == 2 {
+			mac = tolower($2)
+			if (mac !~ unicast || mac == "00:00:00:00:00:00")
+				next
+			if (mac != found && found != "")
+				conflict = 1
+			found = mac
+		}
+		END { if (!conflict && found != "") print found }
+	'
+}
+
 case "$1:${2:-}" in
 	list:)
-		printf '%s\n' '{"preflight":{},"start":{},"status":{}}'
+		printf '%s\n' '{"preflight":{},"start":{},"status":{},"read_mac":{}}'
+		;;
+	call:read_mac)
+		json_init
+		json_add_string mac "$(read_mac)"
+		json_dump
 		;;
 	call:preflight)
 		if result=$(check 2>&1); then
