@@ -21,6 +21,12 @@ return view.extend({
 	render(mac) {
 		let ready = false;
 		let running = false;
+		const hasFactoryMac = Boolean(mac);
+		if (!hasFactoryMac) {
+			const address = crypto.getRandomValues(new Uint8Array(6));
+			address[0] = (address[0] & 0xfc) | 0x02;
+			mac = Array.from(address, byte => byte.toString(16).padStart(2, '0')).join(':');
+		}
 		const macInput = E('input', {
 			'id': 'recovery-mac',
 			'class': 'cbi-input-text',
@@ -30,9 +36,9 @@ return view.extend({
 			'spellcheck': 'false',
 			'autocomplete': 'off'
 		});
-		const riStatus = E('p', { 'role': 'status' }, mac
+		const riStatus = E('p', { 'role': 'status' }, hasFactoryMac
 			? _('已从旧 U-Boot 环境读取本机网口 MAC，请核对后下载。')
-			: _('未能读取唯一有效的 MAC，请根据本机标签或备份手动输入。'));
+			: _('未读到原厂 MAC，已生成本地单播地址。请下载并保存 ri.bin，日后使用同一份文件。你也可以改为机身标签上的 MAC。'));
 		const downloadRI = E('button', { 'class': 'btn', 'type': 'button', 'click': () => {
 			const value = macInput.value.trim();
 			if (!/^(?:[0-9a-f]{12}|(?:[0-9a-f]{2}:){5}[0-9a-f]{2}|(?:[0-9a-f]{2}-){5}[0-9a-f]{2})$/i.test(value)) {

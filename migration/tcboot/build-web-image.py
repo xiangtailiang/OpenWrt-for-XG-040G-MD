@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shlex
 import subprocess
@@ -38,6 +39,9 @@ def main():
                 (tree / name).write_bytes(archive.extractfile(f"{BOARD_DIR}/{name}").read())
         metadata = work / "metadata.json"
         subprocess.run([args.fwtool, "-i", str(metadata), str(args.base)], check=True)
+        image_metadata = json.loads(metadata.read_text())
+        image_metadata["supported_devices"].append("bell,xg-040g-md")
+        metadata.write_text(json.dumps(image_metadata) + "\n")
 
         pseudo = work / "base.pseudo"
         subprocess.run(["unsquashfs", "-no-progress", "-pf", str(pseudo), str(tree / "root")], check=True)
