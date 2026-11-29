@@ -6,9 +6,6 @@ permissions:
 
 on:
   workflow_dispatch:
-  schedule:
-    # 03:00 Asia/Shanghai = 19:00 UTC (previous day)
-    - cron: "0 19 * * *"
 
 jobs:
   sync-and-dispatch:
