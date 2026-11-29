@@ -19,6 +19,7 @@ on:
       - ".github/workflows/xg-040g-md-openwrt-25.12.yml"
       - "config/xg-040g-md.config"
       - "scripts/**"
+      - "tests/**"
       - "feeds.conf.default"
 
 env:
@@ -85,6 +86,9 @@ jobs:
       - name: Clone OpenWrt source code (openwrt-25.12)
         run: |
           git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" openwrt
+
+      - name: Fix Airoha TX loop backport conflict
+        run: python3 scripts/fix-airoha-tx-loop.py openwrt
 
       - name: Move build dirs to /mnt/openwrt
         run: |
@@ -189,6 +193,17 @@ jobs:
           echo "status=success" >> $GITHUB_OUTPUT
           echo "ccache stats (env CCACHE_DIR=$CCACHE_DIR):"
           ccache -s || true
+
+      - name: Verify compiled Airoha TX loop before publishing
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          sources = list(Path("openwrt/build_dir").glob("target-*/linux-airoha_an7581/linux-6.12.*/drivers/net/ethernet/airoha/airoha_eth.c"))
+          if len(sources) != 1:
+              raise SystemExit(f"Expected one prepared Airoha driver, found {len(sources)}")
+          subprocess.run(["python3", "tests/test-airoha-tx-loop.py", str(sources[0])], check=True)
+          PY
 
       - name: Save ccache
         uses: actions/cache/save@v4
