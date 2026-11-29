@@ -1,37 +1,30 @@
 # OpenWrt for XG-040G-MD
 
-OpenWrt firmware for NOKIA BELL XG-040G-MD
+Nokia/Bell XG-040G-MD 的旧版 tcboot 固件归档与迁移指南。
 
 > [!IMPORTANT]
-> **本仓库的 tcboot 固件停止维护。** 已发布的镜像和迁移工具保留，供现有用户迁移或恢复使用。后续请迁移到 **OpenWrt 官方主线（SNAPSHOT）**，选择 **Nokia XG-040G-MD (UBI)**（`nokia_xg-040g-md-ubi`）。[OpenWrt 官方固件下载](https://firmware-selector.openwrt.org/?id=nokia_xg-040g-md-ubi&target=airoha%2Fan7581&version=SNAPSHOT)
+> **旧版 tcboot 固件已停止维护。** 历史镜像和迁移工具继续保留，旧仓库的定时构建已停用，手动和提交触发仍保留。
 >
-> 本仓库已停止定时触发，手动与提交触发的构建仍保留。历史 Release 默认保留。原有插件配置迁移到独立的[主线定制版仓库](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI)，每日直接从官方 OpenWrt `main` 构建。
->
-> 仍在运行 tcboot 固件的用户，请先按下文的[无串口迁移教程](#tcboot-无串口迁移到-pbs05-u-boot)备份并切换到 UBI 引导布局，再安装官方 UBI 镜像。请勿在旧 tcboot 布局下强刷官方 UBI 镜像。
+> 仍在使用 tcboot 的设备需要先备份并切换到 UBI 布局。请按[无串口迁移教程](#tcboot-无串口迁移到-pbs05-u-boot)操作，避免在旧布局下强刷 UBI 镜像。
 
 ## 新版定制固件索引
 
-**Nokia XG-040G-MD (UBI) · OpenWrt 主线定制版**保留原有插件选项和主题配置，每日直接从官方 OpenWrt `main` 构建。
+**Nokia XG-040G-MD (UBI)**
 
-- [新定制仓库与安装说明](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI)
-- [每日固件下载](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/releases)
-- [每日构建记录](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/actions/workflows/daily-main.yml)
+新版定制固件在独立仓库构建，每日直接跟踪官方 OpenWrt 的 `main` 分支。固件保留 Argon、HomeProxy、PassWall、OpenClash 等定制选项。 [官方 OpenWrt 源码](https://github.com/openwrt/openwrt/tree/main)
 
-源仓库采用：[https://github.com/xiangtailiang/openwrt](https://github.com/xiangtailiang/openwrt)
+| 入口 | 用途 |
+| --- | --- |
+| [主线定制版仓库](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI) | 查看插件配置与安装说明 |
+| [定制固件下载](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/releases) | 下载已发布的 UBI 快照与 SHA-256 校验文件 |
+| [每日构建记录](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/actions/workflows/daily-main.yml) | 查看构建进度与日志 |
+| [OpenWrt 官方固件选择器](https://firmware-selector.openwrt.org/?id=nokia_xg-040g-md-ubi&target=airoha%2Fan7581&version=SNAPSHOT) | 下载未定制的官方 UBI 快照 |
 
-- 已完美适配 SkyHigh 闪存，运行稳定（采用官方 Robust Read Workaround 补丁）
-- Image 基于 OpenWrt 25.12 稳定版或 main (snapshot) 分支构建
-- 包含 luci，尽可能保持小体积，不包含其他不必要的包
+## 旧版 tcboot 固件归档
 
-## 包含的插件 (LuCI Apps)
+旧版包括 OpenWrt 25.12 和主线快照，提供 LuCI、Argon、HomeProxy 和 PassWall 等插件，并包含针对 SkyHigh SPI NAND 的读取兼容补丁。历史镜像适用于旧 tcboot 布局，供恢复或迁移使用。 [历史固件与过渡镜像](https://github.com/xiangtailiang/OpenWrt-for-XG-040G-MD/releases)
 
-固件主打核心路由及科学上网功能，精简无杂项：
-- **基础界面**: LuCI (支持 HTTPS), 中文语言包
-- **默认主题**: Argon 主题 (含设置页), 保留原生 Bootstrap
-- **网络与安全**: 防火墙 (基于 nftables), dnsmasq (DHCP/DNS/IPv6)
-- **科学上网**: HomeProxy, PassWall (含 xray-core)
-
-## 旧版 tcboot 刷机教程（归档）
+### 旧版刷机说明
 
 1. **刷入 U-Boot**: [点击参考通用的 XG-040G-MD 刷机教程](https://nwrt.kuroneko.host/flashdocs/XG-040G-MD.html)
 2. **刷入系统**: 在 U-Boot Web 恢复界面中，上传并刷入本仓库 Release 页面发布的 **factory** 固件。
@@ -77,7 +70,7 @@ OpenWrt firmware for NOKIA BELL XG-040G-MD
 
 [迁移脚本与打包说明](migration/tcboot/README.md) · [pbs05 首次安装文档](https://github.com/pbs05/uboot-an758x/blob/v2026.07-4/README.md#installation--刷入)
 
-## 运行截图
+## 旧版界面截图
 
 ### 系统概览
 ![System Overview](shot/shot1.png)
