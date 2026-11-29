@@ -9,6 +9,14 @@ OpenWrt firmware for NOKIA BELL XG-040G-MD
 >
 > 仍在运行 tcboot 固件的用户，请先按下文的[无串口迁移教程](#tcboot-无串口迁移到-pbs05-u-boot)备份并切换到 UBI 引导布局，再安装官方 UBI 镜像。请勿在旧 tcboot 布局下强刷官方 UBI 镜像。
 
+## 新版定制固件索引
+
+**Nokia XG-040G-MD (UBI) · OpenWrt 主线定制版**保留原有插件选项和主题配置，每日直接从官方 OpenWrt `main` 构建。
+
+- [新定制仓库与安装说明](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI)
+- [每日固件下载](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/releases)
+- [每日构建记录](https://github.com/xiangtailiang/OpenWrt-XG-040G-MD-UBI/actions/workflows/daily-main.yml)
+
 源仓库采用：[https://github.com/xiangtailiang/openwrt](https://github.com/xiangtailiang/openwrt)
 
 - 已完美适配 SkyHigh 闪存，运行稳定（采用官方 Robust Read Workaround 补丁）
