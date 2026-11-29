@@ -18,6 +18,7 @@ on:
     paths:
       - ".github/workflows/xg-040g-md-openwrt-main.yml"
       - "config/xg-040g-md.config"
+      - "patch/main-tcboot-ubi-eof.patch"
       - "scripts/**"
       - "tests/**"
       - "feeds.conf.default"
@@ -87,6 +88,9 @@ jobs:
       - name: Clone OpenWrt source code (openwrt-main)
         run: |
           git clone --depth 1 --branch "$REPO_BRANCH" "$REPO_URL" openwrt
+
+      - name: Omit UBI EOF markers for tcboot
+        run: git -C openwrt apply "$GITHUB_WORKSPACE/patch/main-tcboot-ubi-eof.patch"
 
       - name: Move build dirs to /mnt/openwrt
         run: |
@@ -206,6 +210,9 @@ jobs:
               raise SystemExit(f"Expected one prepared Airoha driver, found {len(sources)}")
           subprocess.run(["python3", "tests/test-airoha-tx-loop.py", str(sources[0])], check=True)
           PY
+
+      - name: Check tcboot factory UBI before publishing
+        run: python3 tests/check-tcboot-ubi.py openwrt/bin/targets/airoha/an7581/*-tcboot-squashfs-factory.bin
 
       - name: Save ccache
         uses: actions/cache/save@v4
